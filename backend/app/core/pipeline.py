@@ -28,6 +28,7 @@ async def generate_summary(transcript: Transcript, path: Path, text: str) -> Tra
         cached = load_saved_summary(path, text)
         if cached is not None:
             return cached
+        
         summary = await summarize_transcript(text, transcript, path.parent / "summary-progress")
         await save_generated_summary(path, text, summary)
         current = state.transcripts.get(transcript.id)
@@ -63,6 +64,7 @@ async def process_filings(client: httpx.AsyncClient) -> None:
                 text = await asyncio.to_thread(path.read_text, encoding="utf-8")
                 await generate_summary(transcript, path, text)
                 completed[transcript.id] = transcript.transcript_url
+                
             except (LLMConfigurationError, LLMRateLimitError) as error:
                 provider_available = False
                 logger.warning("Summary pipeline paused until the next scan. %s", error)

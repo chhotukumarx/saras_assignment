@@ -24,6 +24,14 @@ COMPLETION_TOKEN_LIMITS = (2_048, 4_096)
 MAX_INLINE_QUOTA_WAIT = 120
 next_provider_request = 0.0
 
+GROQ_400_ERROR_MESSAGES = {
+    "invalid_api_key": "Groq rejected authentication; verify LLM_API_KEY.",
+    "model_not_found": "Groq did not recognize LLM_MODEL; choose a supported model.",
+    "model_decommissioned": "The configured Groq model is no longer available; choose a supported model.",
+    "invalid_request_error": "Groq rejected the request options; check the configured model and request parameters.",
+    "json_validate_failed": "Groq could not validate JSON-mode output; review the output schema.",
+}
+
 
 @dataclass(frozen=True)
 class ChatCompletion:
@@ -36,6 +44,10 @@ class LLMConfigurationError(Exception):
 
 
 class LLMProviderError(Exception):
+    pass
+
+
+class GroqJSONValidationError(LLMProviderError):
     pass
 
 
@@ -284,8 +296,45 @@ def _content_shape_instruction() -> str:
     )
 
 
+def _groq_error_details(response: httpx.Response) -> tuple[str | None, str | None]:
+    try:
+        error = response.json().get("error")
+    except (AttributeError, ValueError):
+        return None, None
+    if not isinstance(error, dict):
+        return None, None
+    code = error.get("code")
+    error_type = error.get("type")
+    return (
+        code if isinstance(code, str) else None,
+        error_type if isinstance(error_type, str) else None,
+    )
+
+
+def _groq_bad_request_message(
+    code: str | None, error_type: str | None, stage: str, json_mode: bool
+) -> str:
+    if code == "json_validate_failed" and not json_mode:
+        message = "Groq rejected the raw JSON merge; review the model's output constraints."
+        return f"{message} (HTTP 400 during {stage})"
+    recognized_code = code if code in GROQ_400_ERROR_MESSAGES else error_type
+    message = GROQ_400_ERROR_MESSAGES.get(recognized_code or "")
+    if message is None:
+        message = "Groq rejected the request; check LLM_MODEL and request parameters."
+    return f"{message} (HTTP 400 during {stage})"
+
+
+def _raw_json_merge_retry_prompt(prompt: str) -> str:
+    return (
+        "Retry this merge without JSON mode. Return raw JSON only: one JSON object "
+        "matching the system JSON Schema, with every required key and no Markdown "
+        "fences, explanation, or wrapper. Keep unsupported list fields as [].\n\n"
+        f"{prompt}"
+    )
+
+
 async def _chat_completion(
-    prompt: str, stage: str, token_limit: int
+    prompt: str, stage: str, token_limit: int, json_mode: bool = True
 ) -> ChatCompletion:
     base_url = os.getenv("LLM_BASE_URL", "").strip().rstrip("/")
     api_key = os.getenv("LLM_API_KEY", "").strip()
@@ -324,20 +373,22 @@ async def _chat_completion(
             if delay > 0:
                 await asyncio.sleep(delay)
             next_provider_request = monotonic() + interval
+            request_body: dict[str, object] = {
+                "model": model,
+                "temperature": 0,
+                "max_completion_tokens": token_limit,
+                "messages": [
+                    {"role": "system", "content": _schema_instruction()},
+                    {"role": "user", "content": prompt},
+                ],
+            }
+            if json_mode:
+                request_body["response_format"] = {"type": "json_object"}
             try:
                 response = await client.post(
                     f"{base_url}/chat/completions",
                     headers={"Authorization": f"Bearer {api_key}"},
-                    json={
-                        "model": model,
-                        "temperature": 0,
-                        "max_completion_tokens": token_limit,
-                        "response_format": {"type": "json_object"},
-                        "messages": [
-                            {"role": "system", "content": _schema_instruction()},
-                            {"role": "user", "content": prompt},
-                        ],
-                    },
+                    json=request_body,
                 )
             except httpx.HTTPError as error:
                 raise LLMProviderError(
@@ -355,6 +406,19 @@ async def _chat_completion(
                 raise LLMRateLimitError(
                     f"The summary provider is rate limited during {stage}.", retry_after
                 )
+    if response.status_code == 400 and is_groq:
+        error_code, error_type = _groq_error_details(response)
+        if (
+            json_mode
+            and stage == "merge"
+            and error_code == "json_validate_failed"
+        ):
+            raise GroqJSONValidationError(
+                f"Groq rejected JSON-mode output during {stage}."
+            )
+        raise LLMProviderError(
+            _groq_bad_request_message(error_code, error_type, stage, json_mode)
+        )
     if response.is_error:
         raise LLMProviderError(
             f"The summary provider returned HTTP {response.status_code} during {stage}."
@@ -432,12 +496,25 @@ def _merge_prompt(summaries: list[SummaryContent]) -> str:
     )
 
 
-async def _generate_content(prompt: str, stage: str) -> SummaryContent:
+async def _request_with_token_retry(
+    prompt: str, stage: str, json_mode: bool
+) -> ChatCompletion:
     initial_limit, retry_limit = COMPLETION_TOKEN_LIMITS
     try:
-        response = await _chat_completion(prompt, stage, initial_limit)
+        return await _chat_completion(prompt, stage, initial_limit, json_mode)
     except TruncatedModelOutputError:
-        response = await _chat_completion(prompt, stage, retry_limit)
+        return await _chat_completion(prompt, stage, retry_limit, json_mode)
+
+
+async def _generate_content(prompt: str, stage: str) -> SummaryContent:
+    try:
+        response = await _request_with_token_retry(prompt, stage, json_mode=True)
+    except GroqJSONValidationError:
+        response = await _request_with_token_retry(
+            _raw_json_merge_retry_prompt(prompt),
+            stage,
+            json_mode=False,
+        )
     return _parse_content(response, stage)
 
 

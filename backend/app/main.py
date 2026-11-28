@@ -40,8 +40,8 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(
-    title="Indian Concall Transcript Monitor",
-    description="Latest transcript disclosures for six NSE/BSE-listed companies.",
+    title="Concall Transcript Monitor",
+    description="Latest transcript disclosures for NSE/BSE-listed companies.",
     version="1.0.0",
     lifespan=lifespan,
 )

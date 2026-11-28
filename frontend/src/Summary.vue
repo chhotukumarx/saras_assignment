@@ -51,34 +51,43 @@ watch(update, (event) => {
   }
 })
 
-async function generate() {
-  error.value = ''
-  working.value = true
-  try {
-    await request(transcriptPath(props.id, 'extract'), { method: 'POST' })
-    summary.value = await request(summaryPath, { method: 'POST' })
-  } catch (failure) {
-    error.value = failure.message
-  } finally {
-    working.value = false
-  }
-}
+// async function generate() {
+//   error.value = ''
+//   working.value = true
+//   try {
+//     await request(transcriptPath(props.id, 'extract'), { method: 'POST' })
+//     summary.value = await request(summaryPath, { method: 'POST' })
+//   } catch (failure) {
+//     error.value = failure.message
+//   } finally {
+//     working.value = false
+//   }
+// }
 </script>
 
 <template>
-  <RouterLink to="/" class="nav-link text-sm">← All filings</RouterLink>
+  <RouterLink to="/" class="nav-link text-sm"><span class="border border-slate-200 px-1">←</span> filings</RouterLink>
   <p v-if="loading" class="mt-6" role="status">Loading summary…</p>
   <section v-if="filing" class="mt-5">
     <p class="text-sm font-semibold tracking-wider text-accent">{{ [filing.symbol, filing.quarter].filter(Boolean).join(' · ') }}</p>
     <h1 class="mt-2 text-4xl font-semibold tracking-tight">{{ filing.company }}</h1>
-    <p v-if="!loading && !summary && !working" class="mt-4 text-sm text-muted">Waiting for the automatic summary.</p>
+
+    <p v-if="!loading && !summary && !working" class="mt-4 text-sm text-muted">Waiting for the automatic summary. <span >AI Summary Work in progress.. it will auto update</span></p>
     <div class="mt-5 flex flex-wrap items-center gap-4 text-sm">
-      <button v-if="!summary" type="button" class="button" :disabled="loading || working" @click="generate">
+      <!-- <button v-if="!summary" type="button" class="button" :disabled="loading || working" @click="generate">
         {{ working ? 'Generating…' : 'Generate summary' }}
-      </button>
+      </button> -->
+      
       <a :href="backendLink(transcriptPath(id, 'text'))" target="_blank" rel="noopener noreferrer" class="nav-link">Transcript text ↗</a>
+
       <a v-if="summary" :href="backendLink(summaryPath)" target="_blank" rel="noopener noreferrer" class="nav-link">Summary JSON ↗</a>
+
     </div>
+<br>
+    <p class="animate-pulse font-slate-300 text-sm">Auto-update summary with latest concall transcript
+      
+    </p>
+
   </section>
   <p v-if="error" class="mt-5 text-red-300" role="alert">{{ error }}</p>
   <article v-if="summary" class="mt-8 divide-y divide-line rounded-xl border border-line bg-panel">

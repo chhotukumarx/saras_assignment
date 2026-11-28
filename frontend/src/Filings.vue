@@ -27,7 +27,7 @@ watch(update, (event) => {
 
 <template>
   <section class="mb-9 max-w-2xl">
-    <h1 class="text-4xl font-semibold tracking-tight sm:text-6xl">Earnings call filings</h1>
+    <h1 class="text-4xl font-semibold tracking-tight sm:text-6xl">Earnings Conference Calls Filings</h1>
     <p class="mt-4 text-muted">Browse transcripts and read automatic summaries of management commentary, guidance, and analyst Q&amp;A.</p>
   </section>
   <p v-if="latestSummary" class="mb-4 text-accent" role="status">New summary ready for {{ latestSummary }}.</p>

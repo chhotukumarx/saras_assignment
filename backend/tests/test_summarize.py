@@ -224,6 +224,249 @@ class TranscriptSummaryApiTests(unittest.TestCase):
         self.assertNotIn("provider-private", detail)
         self.assertNotIn("test-secret-key", detail)
 
+    def test_groq_json_validate_failed_merge_retries_without_json_mode(self) -> None:
+        self.text_file.write_text(
+            "Management discussed current performance. " * 170
+            + "\n\n"
+            + "Analysts asked about margin performance. " * 170,
+            encoding="utf-8",
+        )
+        requests = []
+
+        def provider_response(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content)
+            prompt = body["messages"][1]["content"]
+            has_json_mode = "response_format" in body
+            requests.append((prompt, has_json_mode))
+            if prompt.startswith("Summarize transcript chunk"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "choices": [
+                            {
+                                "message": {"content": json.dumps(valid_model_summary())},
+                                "finish_reason": "stop",
+                            }
+                        ]
+                    },
+                    request=request,
+                )
+            if has_json_mode:
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": {
+                            "code": "json_validate_failed",
+                            "message": "provider-private validation detail",
+                        }
+                    },
+                    request=request,
+                )
+            self.assertIn("raw JSON", prompt)
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {"content": json.dumps(valid_model_summary())},
+                            "finish_reason": "stop",
+                        }
+                    ]
+                },
+                request=request,
+            )
+
+        def groq_client(**kwargs: object) -> RealAsyncClient:
+            return RealAsyncClient(
+                transport=httpx.MockTransport(provider_response),
+                **kwargs,
+            )
+
+        settings = {
+            "LLM_BASE_URL": "https://api.groq.com/openai/v1",
+            "LLM_API_KEY": "test-secret-key",
+            "LLM_MODEL": "test-groq-model",
+            "LLM_REQUEST_INTERVAL_SECONDS": "0",
+        }
+        with (
+            patch.dict("os.environ", settings),
+            patch("app.core.summarization.AsyncClient", side_effect=groq_client),
+            patch("app.core.summarization.next_provider_request", 0),
+        ):
+            response = self.request_summary()
+
+        self.assertEqual(response.status_code, 200)
+        chunk_requests = [
+            prompt for prompt, _ in requests
+            if prompt.startswith("Summarize transcript chunk")
+        ]
+        self.assertEqual(len(chunk_requests), 2)
+        merge_requests = [
+            json_mode for prompt, json_mode in requests
+            if prompt.startswith(("Merge the following", "Retry this merge"))
+        ]
+        self.assertEqual(merge_requests, [True, False])
+        request_order = []
+        for prompt, _ in requests:
+            if prompt.startswith("Summarize transcript chunk 1 of 2."):
+                request_order.append("chunk-1")
+            elif prompt.startswith("Summarize transcript chunk 2 of 2."):
+                request_order.append("chunk-2")
+            elif prompt.startswith("Merge the following"):
+                request_order.append("merge-json")
+            elif prompt.startswith("Retry this merge"):
+                request_order.append("merge-raw")
+        self.assertEqual(
+            request_order,
+            ["chunk-1", "chunk-2", "merge-json", "merge-raw"],
+        )
+
+    def test_groq_unrelated_merge_400_is_actionable_without_retry(self) -> None:
+        self.text_file.write_text(
+            "Management discussed current performance. " * 170
+            + "\n\n"
+            + "Analysts asked about margin performance. " * 170,
+            encoding="utf-8",
+        )
+        chunk_requests = 0
+        merge_requests = 0
+
+        def provider_response(request: httpx.Request) -> httpx.Response:
+            nonlocal chunk_requests, merge_requests
+            body = json.loads(request.content)
+            prompt = body["messages"][1]["content"]
+            if prompt.startswith("Summarize transcript chunk"):
+                chunk_requests += 1
+                return httpx.Response(
+                    200,
+                    json={
+                        "choices": [
+                            {
+                                "message": {"content": json.dumps(valid_model_summary())},
+                                "finish_reason": "stop",
+                            }
+                        ]
+                    },
+                    request=request,
+                )
+            merge_requests += 1
+            return httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "code": "model_not_found",
+                        "message": "provider-private error detail",
+                    }
+                },
+                request=request,
+            )
+
+        def groq_client(**kwargs: object) -> RealAsyncClient:
+            return RealAsyncClient(
+                transport=httpx.MockTransport(provider_response),
+                **kwargs,
+            )
+
+        settings = {
+            "LLM_BASE_URL": "https://api.groq.com/openai/v1",
+            "LLM_API_KEY": "test-secret-key",
+            "LLM_MODEL": "test-groq-model",
+            "LLM_REQUEST_INTERVAL_SECONDS": "0",
+        }
+        with (
+            patch.dict("os.environ", settings),
+            patch("app.core.summarization.AsyncClient", side_effect=groq_client),
+            patch("app.core.summarization.next_provider_request", 0),
+        ):
+            response = self.request_summary()
+
+        self.assertEqual(response.status_code, 502)
+        detail = response.json()["detail"]
+        self.assertIn("LLM_MODEL", detail)
+        self.assertIn("HTTP 400", detail)
+        self.assertNotIn("provider-private", detail)
+        self.assertNotIn("test-secret-key", detail)
+        self.assertEqual(chunk_requests, 2)
+        self.assertEqual(merge_requests, 1)
+
+    def test_failed_groq_merge_retry_reuses_chunk_checkpoints(self) -> None:
+        self.text_file.write_text(
+            "Management discussed current performance. " * 170
+            + "\n\n"
+            + "Analysts asked about margin performance. " * 170,
+            encoding="utf-8",
+        )
+        chunk_requests = 0
+        json_mode_merges = 0
+        raw_merges = 0
+
+        def provider_response(request: httpx.Request) -> httpx.Response:
+            nonlocal chunk_requests, json_mode_merges, raw_merges
+            body = json.loads(request.content)
+            prompt = body["messages"][1]["content"]
+            if prompt.startswith("Summarize transcript chunk"):
+                chunk_requests += 1
+                return httpx.Response(
+                    200,
+                    json={
+                        "choices": [
+                            {
+                                "message": {"content": json.dumps(valid_model_summary())},
+                                "finish_reason": "stop",
+                            }
+                        ]
+                    },
+                    request=request,
+                )
+            if "response_format" in body:
+                json_mode_merges += 1
+                return httpx.Response(
+                    400,
+                    json={"error": {"code": "json_validate_failed"}},
+                    request=request,
+                )
+            raw_merges += 1
+            if raw_merges == 1:
+                return httpx.Response(500, request=request)
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {"content": json.dumps(valid_model_summary())},
+                            "finish_reason": "stop",
+                        }
+                    ]
+                },
+                request=request,
+            )
+
+        def groq_client(**kwargs: object) -> RealAsyncClient:
+            return RealAsyncClient(
+                transport=httpx.MockTransport(provider_response),
+                **kwargs,
+            )
+
+        settings = {
+            "LLM_BASE_URL": "https://api.groq.com/openai/v1",
+            "LLM_API_KEY": "test-secret-key",
+            "LLM_MODEL": "test-groq-model",
+            "LLM_REQUEST_INTERVAL_SECONDS": "0",
+        }
+        with (
+            patch.dict("os.environ", settings),
+            patch("app.core.summarization.AsyncClient", side_effect=groq_client),
+            patch("app.core.summarization.next_provider_request", 0),
+        ):
+            first_response = self.request_summary()
+            second_response = self.request_summary()
+
+        self.assertEqual(first_response.status_code, 502)
+        self.assertEqual(second_response.status_code, 200)
+        self.assertEqual(chunk_requests, 2)
+        self.assertEqual(json_mode_merges, 2)
+        self.assertEqual(raw_merges, 2)
+
     def test_truncated_chunk_response_is_logged_as_truncated(self) -> None:
         self.text_file.write_text("Transcript paragraph.", encoding="utf-8")
 
