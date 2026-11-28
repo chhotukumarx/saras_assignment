@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 @theme {
-  --color-ink: #111914;
-  --color-panel: #18241c;
+  --color-ink: #272727;
+  --color-panel: #181818;
   --color-line: #314139;
   --color-accent: #c9f589;
   --color-muted: #b6c5bb;
@@ -25,6 +25,6 @@
     @apply text-muted hover:text-accent;
   }
   .button {
-    @apply inline-flex rounded-md bg-accent px-4 py-2 font-semibold text-ink hover:bg-lime-200 disabled:opacity-60;
+    @apply inline-flex bg-accent px-4 py-2 font-semibold text-ink hover:bg-lime-200 disabled:opacity-60;
   }
 }
