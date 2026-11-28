@@ -38,7 +38,7 @@ class TranscriptSummaryApiTests(unittest.TestCase):
         self.patch_text_path.start()
         self.addCleanup(self.patch_text_path.stop)
 
-    def request_summary(self, transcript_id: str | None = None) -> httpx.Response:
+    def request_summary(self, transcript_id: str | None = None, method: str = "POST") -> httpx.Response:
         requested_id = transcript_id or self.transcript.id
 
         async def send_request() -> httpx.Response:
@@ -46,12 +46,13 @@ class TranscriptSummaryApiTests(unittest.TestCase):
                 transport=httpx.ASGITransport(app=app),
                 base_url="http://test",
             ) as client:
-                return await client.post(f"/api/transcripts/{requested_id}/summary")
+                return await client.request(method, f"/api/transcripts/{requested_id}/summary")
 
         return asyncio.run(send_request())
 
     def test_summary_endpoint_saves_and_reuses_mocked_provider_response(self) -> None:
         self.text_file.write_text("Transcript paragraph.", encoding="utf-8")
+        self.assertEqual(self.request_summary(method="GET").status_code, 404)
         response_count = 0
 
         def provider_response(request: httpx.Request) -> httpx.Response:
@@ -97,6 +98,7 @@ class TranscriptSummaryApiTests(unittest.TestCase):
         self.assertEqual(first_response.json(), second_response.json())
         self.assertEqual(first_response.json()["metadata"]["ticker"], self.transcript.symbol)
         self.assertEqual(response_count, 1)
+        self.assertEqual(self.request_summary(method="GET").json(), first_response.json())
         self.assertTrue((self.text_file.parent / "summary.json").is_file())
         markdown = (self.text_file.parent / "summary.md").read_text(encoding="utf-8")
         self.assertIn("## TL;DR", markdown)
@@ -225,7 +227,10 @@ class TranscriptSummaryApiTests(unittest.TestCase):
     def test_truncated_chunk_response_is_logged_as_truncated(self) -> None:
         self.text_file.write_text("Transcript paragraph.", encoding="utf-8")
 
+        token_limits = []
+
         def provider_response(request: httpx.Request) -> httpx.Response:
+            token_limits.append(json.loads(request.content)["max_completion_tokens"])
             return httpx.Response(
                 200,
                 json={
@@ -258,11 +263,53 @@ class TranscriptSummaryApiTests(unittest.TestCase):
                 response = self.request_summary()
 
         self.assertEqual(response.status_code, 502)
+        self.assertEqual(token_limits, [2_048, 4_096])
         logs = "\n".join(captured.output)
         self.assertIn("stage=chunk[1/1]", logs)
         self.assertIn("truncated_response", logs)
         self.assertNotIn('{"tldr": [', logs)
         self.assertNotIn("test-secret-key", logs)
+
+    def test_truncated_chunk_recovers_on_retry(self) -> None:
+        self.text_file.write_text("Transcript paragraph.", encoding="utf-8")
+
+        token_limits = []
+
+        def provider_response(request: httpx.Request) -> httpx.Response:
+            token_limits.append(json.loads(request.content)["max_completion_tokens"])
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {"content": '{"tldr": [' if len(token_limits) == 1 else json.dumps(valid_model_summary())},
+                            "finish_reason": "length" if len(token_limits) == 1 else "stop",
+                        }
+                    ]
+                },
+                request=request,
+            )
+
+        def provider_client(**kwargs: object) -> RealAsyncClient:
+            return RealAsyncClient(
+                transport=httpx.MockTransport(provider_response),
+                **kwargs,
+            )
+
+        settings = {
+            "LLM_BASE_URL": "https://provider.example/v1",
+            "LLM_API_KEY": "test-secret-key",
+            "LLM_MODEL": "test-model",
+        }
+        with self.assertLogs("app.core.summarization", level="WARNING") as captured:
+            with (
+                patch.dict("os.environ", settings),
+                patch("app.core.summarization.AsyncClient", side_effect=provider_client),
+            ):
+                response = self.request_summary()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(token_limits, [2_048, 4_096])
 
     def test_schema_failure_during_merge_logs_only_paths_and_types(self) -> None:
         self.text_file.write_text(
@@ -319,9 +366,9 @@ class TranscriptSummaryApiTests(unittest.TestCase):
 
     def test_large_transcript_summarizes_chunks_and_merges_them(self) -> None:
         self.text_file.write_text(
-            "Management discussed current performance. " * 220
+            "Management discussed current performance. " * 170
             + "\n\n"
-            + "Analysts asked about margin performance. " * 220,
+            + "Analysts asked about margin performance. " * 170,
             encoding="utf-8",
         )
         chunk_prompts = []
@@ -333,12 +380,10 @@ class TranscriptSummaryApiTests(unittest.TestCase):
             prompt = body["messages"][1]["content"]
             if prompt.startswith("Summarize transcript chunk"):
                 chunk_prompts.append(prompt)
-                example_json = prompt.split(
-                    "Required JSON shape example:\n", maxsplit=1
-                )[1].split("\n\nDo not include metadata;", maxsplit=1)[0]
-                example = json.loads(example_json)
-                self.assertEqual(set(example), set(SummaryContent.model_fields))
-                SummaryContent.model_validate(example)
+                source = prompt.split("Transcript chunk:\n", maxsplit=1)[1]
+                self.assertLessEqual(len(source), 8_000)
+                schema = body["messages"][0]["content"].split("JSON Schema:\n", 1)[1]
+                self.assertEqual(set(json.loads(schema)["required"]), set(SummaryContent.model_fields))
                 if "chunk 1 of 2" in prompt:
                     summary = valid_model_summary()
                     summary["guidance_outlook"] = []
@@ -383,8 +428,7 @@ class TranscriptSummaryApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(chunk_prompts), 2)
-        self.assertIn('"guidance_outlook": []', chunk_prompts[0])
-        self.assertIn('"analyst_qa": []', chunk_prompts[0])
+        self.assertIn("Use [] for sections without evidence", chunk_prompts[0])
         self.assertTrue(merge_seen)
 
     def test_chunking_preserves_all_text_at_paragraph_and_line_boundaries(self) -> None:
