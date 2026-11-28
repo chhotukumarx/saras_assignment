@@ -1,12 +1,15 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { inject, onMounted, ref, watch } from 'vue'
 import { backendLink, request, transcriptPath } from './api'
 
+const update = inject('filingUpdate')
+const latestSummary = ref('')
 const filings = ref([])
 const loading = ref(true)
 const error = ref('')
 
-onMounted(async () => {
+async function load() {
+  error.value = ''
   try {
     filings.value = (await request('/api/transcripts')).transcripts
   } catch (failure) {
@@ -14,14 +17,20 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+}
+onMounted(load)
+watch(update, (event) => {
+  if (event.type === 'snapshot' || event.type === 'transcript.new') load()
+  if (event.type === 'summary.ready') latestSummary.value = event.data.summary.metadata.company
 })
 </script>
 
 <template>
   <section class="mb-9 max-w-2xl">
     <h1 class="text-4xl font-semibold tracking-tight sm:text-6xl">Earnings call filings</h1>
-    <p class="mt-4 text-muted">Browse transcripts and generate summaries of management commentary, guidance, and analyst Q&amp;A.</p>
+    <p class="mt-4 text-muted">Browse transcripts and read automatic summaries of management commentary, guidance, and analyst Q&amp;A.</p>
   </section>
+  <p v-if="latestSummary" class="mb-4 text-accent" role="status">New summary ready for {{ latestSummary }}.</p>
   <p v-if="loading" role="status">Loading filings…</p>
   <p v-else-if="error" role="alert">{{ error }}</p>
   <p v-else-if="!filings.length" role="status">No filings available yet.</p>

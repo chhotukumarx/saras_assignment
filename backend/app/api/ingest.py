@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from fastapi.encoders import jsonable_encoder
 
 from app.core.config import COMPANIES, POLL_INTERVAL_SECONDS
 from app.core.monitor import scan_once, state, transcript_stream
@@ -72,9 +73,9 @@ async def refresh_transcripts() -> dict[str, Any]:
 @router.websocket("/ws")
 async def websocket_transcripts(websocket: WebSocket) -> None:
     await websocket.accept()
-    transcript_stream.connections.add(websocket)
     try:
-        await websocket.send_json({"type": "snapshot", "data": get_companies()})
+        await websocket.send_json({"type": "snapshot", "data": jsonable_encoder(get_companies())})
+        transcript_stream.connections.add(websocket)
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:

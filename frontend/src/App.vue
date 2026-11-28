@@ -1,5 +1,30 @@
 <script setup>
+import { onMounted, onUnmounted, provide, ref, shallowRef } from 'vue'
 import { backendLink } from './api'
+const update = shallowRef(null)
+const connected = ref(false)
+let socket
+let reconnect
+provide('filingUpdate', update)
+
+function connect() {
+  const url = new URL('/ws', window.location.href)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  socket = new WebSocket(url)
+  socket.onopen = () => { connected.value = true }
+  socket.onmessage = ({ data }) => { update.value = JSON.parse(data) }
+  socket.onclose = () => {
+    connected.value = false
+    reconnect = window.setTimeout(connect, 3000)
+  }
+}
+
+onMounted(connect)
+onUnmounted(() => {
+  window.clearTimeout(reconnect)
+  socket.onclose = null
+  socket.close()
+})
 </script>
 
 <template>
@@ -9,6 +34,7 @@ import { backendLink } from './api'
         <span class="grid size-8 place-items-center rounded-lg bg-accent text-sm text-ink" aria-hidden="true">↗</span>
         Earnings Watch
       </RouterLink>
+      <span class="text-xs text-muted" role="status">{{ connected ? 'Live updates' : 'Connecting…' }}</span>
       <RouterLink to="/" class="nav-link">Filings</RouterLink>
       <a :href="backendLink('/docs')" target="_blank" rel="noopener noreferrer" class="nav-link">API docs ↗</a>
     </nav>

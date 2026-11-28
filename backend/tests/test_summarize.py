@@ -431,6 +431,44 @@ class TranscriptSummaryApiTests(unittest.TestCase):
         self.assertIn("Use [] for sections without evidence", chunk_prompts[0])
         self.assertTrue(merge_seen)
 
+    def test_long_summary_reuses_checkpoints_after_quota_cooldown(self) -> None:
+        self.text_file.write_text("Management discussed stable margins. " * 480, encoding="utf-8")
+        prompts = []
+        clock = [1000]
+
+        def provider_response(request):
+            prompt = json.loads(request.content)["messages"][1]["content"]
+            prompts.append(prompt)
+            if len(prompts) == 2:
+                return httpx.Response(429, headers={"Retry-After": "600"})
+            return httpx.Response(200, json={"choices": [{
+                "message": {"content": json.dumps(valid_model_summary())},
+                "finish_reason": "stop",
+            }]})
+
+        def provider_client(**kwargs):
+            return RealAsyncClient(transport=httpx.MockTransport(provider_response), **kwargs)
+
+        with (
+            patch.dict("os.environ", {
+                "LLM_BASE_URL": "https://provider.example/v1",
+                "LLM_API_KEY": "test-key",
+                "LLM_MODEL": "test-model",
+            }),
+            patch("app.core.summarization.AsyncClient", side_effect=provider_client),
+            patch("app.core.summarization.next_provider_request", 0),
+            patch("app.core.summarization.monotonic", side_effect=lambda: clock[0]),
+        ):
+            limited = self.request_summary()
+            self.assertEqual(limited.status_code, 429)
+            self.assertEqual(limited.headers["Retry-After"], "600")
+            clock[0] += 601
+            self.assertEqual(self.request_summary().status_code, 200)
+
+        self.assertEqual(prompts.count(prompts[0]), 1)
+        self.assertEqual(prompts.count(prompts[1]), 2)
+        self.assertTrue((self.text_file.parent / "summary.md").is_file())
+
     def test_chunking_preserves_all_text_at_paragraph_and_line_boundaries(self) -> None:
         text = "\n\n".join(
             f"Speaker {index}:\nClaim {index} " + ("detail " * 8)

@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+from time import monotonic
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,6 +21,8 @@ MAX_CHUNK_CHARS = 8_000
 CHUNK_OVERLAP_CHARS = 350
 MERGE_BATCH_SIZE = 4
 COMPLETION_TOKEN_LIMITS = (2_048, 4_096)
+MAX_INLINE_QUOTA_WAIT = 120
+next_provider_request = 0.0
 
 
 @dataclass(frozen=True)
@@ -37,7 +40,9 @@ class LLMProviderError(Exception):
 
 
 class LLMRateLimitError(Exception):
-    pass
+    def __init__(self, message: str, retry_after: int):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class InvalidModelOutputError(Exception):
@@ -299,32 +304,57 @@ async def _chat_completion(
             "Missing required environment settings: " + ", ".join(missing)
         )
 
+    global next_provider_request
+    is_groq = base_url == "https://api.groq.com/openai/v1"
     try:
-        async with AsyncClient(timeout=60.0) as client:
-            response = await client.post(
-                f"{base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json={
-                    "model": model,
-                    "temperature": 0,
-                    "max_completion_tokens": token_limit,
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": _schema_instruction(),
-                        },
-                        {"role": "user", "content": prompt},
-                    ],
-                },
-            )
-    except httpx.HTTPError as error:
-        raise LLMProviderError(
-            f"The summary provider could not be reached during {stage}."
+        interval = int(os.getenv("LLM_REQUEST_INTERVAL_SECONDS", "12" if is_groq else "0"))
+        if interval < 0:
+            raise ValueError
+    except ValueError as error:
+        raise LLMConfigurationError(
+            "LLM_REQUEST_INTERVAL_SECONDS must be a non-negative integer."
         ) from error
 
-    if response.status_code == 429:
-        raise LLMRateLimitError(f"The summary provider is rate limited during {stage}.")
+    async with AsyncClient(timeout=60.0) as client:
+        for attempt in range(3):
+            now = monotonic()
+            delay = next_provider_request - now
+            if delay > MAX_INLINE_QUOTA_WAIT:
+                raise LLMRateLimitError(f"Provider cooldown during {stage}.", int(delay) + 1)
+            if delay > 0:
+                await asyncio.sleep(delay)
+            next_provider_request = monotonic() + interval
+            try:
+                response = await client.post(
+                    f"{base_url}/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json={
+                        "model": model,
+                        "temperature": 0,
+                        "max_completion_tokens": token_limit,
+                        "response_format": {"type": "json_object"},
+                        "messages": [
+                            {"role": "system", "content": _schema_instruction()},
+                            {"role": "user", "content": prompt},
+                        ],
+                    },
+                )
+            except httpx.HTTPError as error:
+                raise LLMProviderError(
+                    f"The summary provider could not be reached during {stage}."
+                ) from error
+
+            if response.status_code != 429:
+                break
+
+            retry_header = response.headers.get("Retry-After", "").strip()
+            retry_after = max(1, int(retry_header)) if retry_header.isascii() and retry_header.isdecimal() else 60
+            if is_groq or retry_header:
+                next_provider_request = max(next_provider_request, monotonic() + retry_after)
+            if attempt == 2 or retry_after > MAX_INLINE_QUOTA_WAIT or (not is_groq and not retry_header):
+                raise LLMRateLimitError(
+                    f"The summary provider is rate limited during {stage}.", retry_after
+                )
     if response.is_error:
         raise LLMProviderError(
             f"The summary provider returned HTTP {response.status_code} during {stage}."
@@ -412,16 +442,38 @@ async def _generate_content(prompt: str, stage: str) -> SummaryContent:
 
 
 async def summarize_transcript(
-    text: str, transcript: Transcript
+    text: str, transcript: Transcript, checkpoint_dir: Path | None = None
 ) -> TranscriptSummary:
     chunks = chunk_transcript(text)
     if not chunks:
         raise InvalidModelOutputError("The extracted transcript text is empty.")
 
+    async def process(prompt: str, stage: str) -> SummaryContent:
+        if checkpoint_dir is None:
+            return await _generate_content(prompt, stage)
+
+        cache_input = (
+            os.getenv("LLM_BASE_URL", ""), os.getenv("LLM_MODEL", ""),
+            _schema_instruction(), prompt,
+        )
+        key = hashlib.sha256(json.dumps(cache_input).encode()).hexdigest()
+        path = checkpoint_dir / f"{key}.json"
+        try:
+            return SummaryContent.model_validate_json(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            pass
+
+        result = await _generate_content(prompt, stage)
+        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(result.model_dump_json(), encoding="utf-8")
+        temporary.replace(path)
+        return result
+
     summaries = []
     for index, chunk in enumerate(chunks, start=1):
         stage = f"chunk[{index}/{len(chunks)}]"
-        summaries.append(await _generate_content(_chunk_prompt(chunk, index, len(chunks)), stage))
+        summaries.append(await process(_chunk_prompt(chunk, index, len(chunks)), stage))
 
     while len(summaries) > 1:
         merged = []
@@ -430,7 +482,7 @@ async def summarize_transcript(
             if len(batch) == 1:
                 merged.append(batch[0])
             else:
-                merged.append(await _generate_content(_merge_prompt(batch), "merge"))
+                merged.append(await process(_merge_prompt(batch), "merge"))
         summaries = merged
     content = summaries[0]
     try:

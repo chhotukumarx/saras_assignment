@@ -1,8 +1,9 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { inject, onMounted, ref, watch } from 'vue'
 import { backendLink, request, transcriptPath } from './api'
 
 const props = defineProps({ id: { type: String, required: true } })
+const update = inject('filingUpdate')
 const filing = ref(null)
 const summary = ref(null)
 const loading = ref(true)
@@ -17,20 +18,36 @@ const sections = {
   risks: 'Risks',
 }
 
-onMounted(async () => {
+let loadVersion = 0
+
+async function load() {
+  const version = ++loadVersion
+  error.value = ''
   try {
     const data = await request('/api/transcripts')
+    if (version !== loadVersion) return
     filing.value = data.transcripts.find((item) => item.id === props.id)
     if (!filing.value) throw new Error('Transcript not found.')
     try {
-      summary.value = await request(summaryPath)
+      const saved = await request(summaryPath)
+      if (version === loadVersion) summary.value = saved
     } catch (failure) {
       if (failure.status !== 404) throw failure
+      if (version === loadVersion) summary.value = null
     }
   } catch (failure) {
-    error.value = failure.message
+    if (version === loadVersion) error.value = failure.message
   } finally {
-    loading.value = false
+    if (version === loadVersion) loading.value = false
+  }
+}
+
+onMounted(load)
+watch(update, (event) => {
+  if (event.type === 'snapshot' || (event.type === 'transcript.new' && event.data.id === props.id)) {
+    load()
+  } else if (event.type === 'summary.ready' && event.data.transcript_id === props.id) {
+    load()
   }
 })
 
@@ -54,6 +71,7 @@ async function generate() {
   <section v-if="filing" class="mt-5">
     <p class="text-sm font-semibold tracking-wider text-accent">{{ [filing.symbol, filing.quarter].filter(Boolean).join(' · ') }}</p>
     <h1 class="mt-2 text-4xl font-semibold tracking-tight">{{ filing.company }}</h1>
+    <p v-if="!loading && !summary && !working" class="mt-4 text-sm text-muted">Waiting for the automatic summary.</p>
     <div class="mt-5 flex flex-wrap items-center gap-4 text-sm">
       <button v-if="!summary" type="button" class="button" :disabled="loading || working" @click="generate">
         {{ working ? 'Generating…' : 'Generate summary' }}

@@ -4,14 +4,13 @@ from fastapi import APIRouter, HTTPException
 
 from app.api.extract import get_transcript
 from app.core.extraction import text_path
+from app.core.pipeline import generate_summary
 from app.core.summarization import (
     InvalidModelOutputError,
     LLMConfigurationError,
     LLMProviderError,
     LLMRateLimitError,
     load_saved_summary,
-    save_generated_summary,
-    summarize_transcript,
 )
 from app.models.summary import TranscriptSummary
 from app.models.transcript import Transcript
@@ -46,20 +45,15 @@ def get_transcript_summary(transcript_id: str) -> TranscriptSummary:
 @router.post("/{transcript_id}/summary", response_model=TranscriptSummary)
 async def create_transcript_summary(transcript_id: str) -> TranscriptSummary:
     transcript, extracted_text_path, text = extracted_transcript(transcript_id)
-    cached = load_saved_summary(extracted_text_path, text)
-    if cached is not None:
-        return cached
-
     try:
-        summary = await summarize_transcript(text, transcript)
-        await save_generated_summary(extracted_text_path, text, summary)
+        return await generate_summary(transcript, extracted_text_path, text)
     except LLMConfigurationError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     except LLMRateLimitError as error:
-        raise HTTPException(status_code=429, detail=str(error)) from error
+        raise HTTPException(
+            status_code=429, detail=str(error), headers={"Retry-After": str(error.retry_after)}
+        ) from error
     except InvalidModelOutputError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
     except LLMProviderError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
-
-    return summary

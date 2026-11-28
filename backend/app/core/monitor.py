@@ -9,7 +9,6 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect
-from pypdf.errors import PdfReadError # pyright: ignore[reportMissingImports]
 
 from app.core.config import (
     BSE_ANNOUNCEMENTS_URL,
@@ -21,7 +20,6 @@ from app.core.config import (
     POLL_INTERVAL_SECONDS,
     REQUEST_INTERVAL_SECONDS,
 )
-from app.core.extraction import download_and_extract, text_path
 from app.models.transcript import Transcript
 
 logger = logging.getLogger(__name__)
@@ -35,6 +33,7 @@ class MonitorState:
         self.source_retry_after: dict[str, datetime] = {}
         self.last_request_at: dict[str, float] = {}
         self.scan_lock = asyncio.Lock()
+        self.scan_finished = asyncio.Event()
         self.is_scanning = False
         self.client: httpx.AsyncClient | None = None
         self.nse_warmed = False
@@ -48,13 +47,13 @@ class TranscriptStream:
     def __init__(self) -> None:
         self.connections: set[WebSocket] = set()
 
-    async def publish(self, transcript: Transcript) -> None:
-        message = {"type": "transcript.new", "data": transcript.model_dump(mode="json")}
+    async def publish(self, event_type: str, data: dict[str, Any]) -> None:
+        message = {"type": event_type, "data": data}
         disconnected = []
         for connection in tuple(self.connections):
             try:
-                await connection.send_json(message)
-            except (RuntimeError, WebSocketDisconnect):
+                await asyncio.wait_for(connection.send_json(message), timeout=2)
+            except (OSError, RuntimeError, TimeoutError, WebSocketDisconnect):
                 disconnected.append(connection)
         for connection in disconnected:
             self.connections.discard(connection)
@@ -423,17 +422,13 @@ async def scan_once() -> dict[str, Any]:
                     for record in records:
                         if _upsert_transcript(record):
                             added += 1
-                            await transcript_stream.publish(record)
-                        current = state.transcripts[record.id]
-                        if current.transcript_url != record.transcript_url or text_path(current).is_file():
-                            continue
-                        try:
-                            await download_and_extract(state.client, current)
-                        except (httpx.HTTPError, PdfReadError, ValueError, OSError) as error:
-                            logger.warning("Extraction failed for %s: %s", current.symbol, error)
+                            await transcript_stream.publish(
+                                "transcript.new", record.model_dump(mode="json")
+                            )
         finally:
             state.last_checked_at = datetime.now(UTC)
             state.is_scanning = False
+            state.scan_finished.set()
         return {
             "checked_at": state.last_checked_at,
             "source_queries": source_queries,

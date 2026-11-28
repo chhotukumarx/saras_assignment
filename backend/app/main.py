@@ -1,5 +1,5 @@
 import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
@@ -9,6 +9,7 @@ from app.api.ingest import router as ingest_router
 from app.api.summarize import router as summarize_router
 from app.core.config import NSE_FILINGS_PAGE
 from app.core.monitor import poll_forever, state
+from app.core.pipeline import process_filings
 
 
 @asynccontextmanager
@@ -26,13 +27,16 @@ async def lifespan(_: FastAPI):
     ) as client:
         state.client = client
         poll_task = asyncio.create_task(poll_forever(), name="exchange-announcement-poller")
+        pipeline_task = asyncio.create_task(process_filings(client), name="transcript-pipeline")
         try:
             yield
         finally:
             poll_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await poll_task
-            state.client = None
+            pipeline_task.cancel()
+            try:
+                await asyncio.gather(poll_task, pipeline_task, return_exceptions=True)
+            finally:
+                state.client = None
 
 
 app = FastAPI(

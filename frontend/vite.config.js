@@ -4,7 +4,8 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_')
-  const proxy = { '/api': env.VITE_BACKEND_URL || 'http://localhost:8000' }
+  const backend = env.VITE_BACKEND_URL || 'http://localhost:8000'
+  const proxy = { '/api': backend, '/ws': { target: backend, ws: true } }
   return {
     plugins: [vue(), tailwindcss()],
     server: { proxy },

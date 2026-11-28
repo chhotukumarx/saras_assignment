@@ -55,7 +55,7 @@ five-minute default; values below one minute are rejected.
 
 ## Extract transcript text
 
-The watcher downloads and extracts exchange transcripts during a scan. To try
+The pipeline downloads and extracts exchange transcripts after a scan. To try
 the same flow manually, get a transcript ID from `GET /api/transcripts` and
 call `POST /api/transcripts/{id}/extract`. Read the result with
 `GET /api/transcripts/{id}/text`.
