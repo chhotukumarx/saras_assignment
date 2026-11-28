@@ -9,6 +9,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect
+from pypdf.errors import PdfReadError
 
 from app.core.config import (
     BSE_ANNOUNCEMENTS_URL,
@@ -20,6 +21,7 @@ from app.core.config import (
     POLL_INTERVAL_SECONDS,
     REQUEST_INTERVAL_SECONDS,
 )
+from app.core.extraction import download_and_extract, text_path
 from app.models.transcript import Transcript
 
 logger = logging.getLogger(__name__)
@@ -330,22 +332,32 @@ async def _scan_exchange(
                     "to_date": to_date.strftime("%d-%m-%Y"),
                 },
             )
+            rows = _rows_from_payload(payload)
         else:
-            payload = await _fetch_json(
-                client,
-                BSE_ANNOUNCEMENTS_URL,
-                {
-                    "pageno": "1",
-                    "strCat": "-1",
-                    "strPrevDate": from_date.strftime("%Y%m%d"),
-                    "strScrip": company["bse_code"],
-                    "strSearch": "P",
-                    "strToDate": to_date.strftime("%Y%m%d"),
-                    "strType": "C",
-                    "subcategory": "-1",
-                },
-            )
-        rows = _rows_from_payload(payload)
+            rows = []
+            previous_page = []
+            page = 1
+            while True:
+                payload = await _fetch_json(
+                    client,
+                    BSE_ANNOUNCEMENTS_URL,
+                    {
+                        "pageno": str(page),
+                        "strCat": "-1",
+                        "strPrevDate": from_date.strftime("%Y%m%d"),
+                        "strScrip": company["bse_code"],
+                        "strSearch": "P",
+                        "strToDate": to_date.strftime("%Y%m%d"),
+                        "strType": "C",
+                        "subcategory": "-1",
+                    },
+                )
+                page_rows = _rows_from_payload(payload)
+                if not page_rows or page_rows == previous_page:
+                    break
+                rows.extend(page_rows)
+                previous_page = page_rows
+                page += 1
     except httpx.HTTPStatusError as error:
         state.source_errors[source] = str(error)
         if error.response.status_code == 403:
@@ -412,6 +424,13 @@ async def scan_once() -> dict[str, Any]:
                         if _upsert_transcript(record):
                             added += 1
                             await transcript_stream.publish(record)
+                        current = state.transcripts[record.id]
+                        if current.transcript_url != record.transcript_url or text_path(current).is_file():
+                            continue
+                        try:
+                            await download_and_extract(state.client, current)
+                        except (httpx.HTTPError, PdfReadError, ValueError, OSError) as error:
+                            logger.warning("Extraction failed for %s: %s", current.symbol, error)
         finally:
             state.last_checked_at = datetime.now(UTC)
             state.is_scanning = False

@@ -1,3 +1,4 @@
 fastapi
 httpx
 uvicorn
+pypdf>=6.0

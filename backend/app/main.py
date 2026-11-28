@@ -4,7 +4,8 @@ from contextlib import asynccontextmanager, suppress
 import httpx
 from fastapi import FastAPI
 
-from app.api.routes import router
+from app.api.extract import router as extract_router
+from app.api.ingest import router as ingest_router
 from app.core.config import NSE_FILINGS_PAGE
 from app.core.monitor import poll_forever, state
 
@@ -39,7 +40,8 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
-app.include_router(router)
+app.include_router(ingest_router)
+app.include_router(extract_router)
 
 
 if __name__ == "__main__":

@@ -38,7 +38,7 @@ or 429 puts that exchange feed on cooldown to avoid repeatedly hitting a
 blocked or rate-limited endpoint.
 
 HTTP and WebSocket endpoints are registered through the `APIRouter` in
-`app/api/routes.py`. Exchange polling and transcript state are in
+`app/api/ingest.py`. Exchange polling and transcript state are in
 `app/core/monitor.py`; company and polling settings are in `app/core/config.py`.
 
 - `GET /api/companies` returns the six companies and each company's latest known transcript.
@@ -52,3 +52,14 @@ The monitor uses NSE's corporate-announcements endpoint and BSE's announcement
 feed, filters for concall transcript notices with PDF attachments, and checks
 again at a respectful interval. Set `POLL_INTERVAL_SECONDS` to adjust the
 five-minute default; values below one minute are rejected.
+
+## Extract transcript text
+
+The watcher downloads and extracts exchange transcripts during a scan. To try
+the same flow manually, get a transcript ID from `GET /api/transcripts` and
+call `POST /api/transcripts/{id}/extract`. Read the result with
+`GET /api/transcripts/{id}/text`.
+
+The backend keeps the PDF and UTF-8 text under `backend/data/` and reuses them
+on repeated requests. pypdf reads the embedded text in layout mode. Scanned
+PDFs without a text layer need OCR.
