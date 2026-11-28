@@ -36,6 +36,7 @@ onUnmounted(() => {
       </RouterLink>
       <span class="text-xs text-muted" role="status">{{ connected ? 'Live updates' : 'Connecting…' }}<span class="animate-ping">0</span></span>
       <!-- <RouterLink to="/" class="nav-link">Filings</RouterLink> -->
+      <RouterLink to="/samples" class="nav-link">Sample summaries</RouterLink>
       <a :href="backendLink('/docs')" target="_blank" rel="noopener noreferrer" class="nav-link">API docs</a>
     </nav>
   </header>
