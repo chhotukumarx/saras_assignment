@@ -1,14 +1,11 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { request } from './api'
+import { computed, ref } from 'vue'
+import samples from './sampleSummaries'
 
-const samples = ref([])
-const selectedId = ref('')
-const loading = ref(true)
-const error = ref('')
+const selectedId = ref(samples[0]?.id || '')
 
 const selectedSample = computed(
-  () => samples.value.find((sample) => sample.id === selectedId.value) || null,
+  () => samples.find((sample) => sample.id === selectedId.value) || null,
 )
 
 const sections = [
@@ -18,17 +15,6 @@ const sections = [
   ['segment_performance', 'Segment performance'],
   ['risks', 'Risks'],
 ]
-
-onMounted(async () => {
-  try {
-    samples.value = await request('/api/samples')
-    selectedId.value = samples.value[0]?.id || ''
-  } catch (failure) {
-    error.value = failure.message
-  } finally {
-    loading.value = false
-  }
-})
 </script>
 
 <template>
@@ -37,9 +23,7 @@ onMounted(async () => {
     <p class="mt-3 text-muted">Browse saved Q2 FY27 summaries from three companies.</p>
   </section>
 
-  <p v-if="loading" role="status">Loading sample summaries…</p>
-  <p v-else-if="error" role="alert" class="text-red-300">{{ error }}</p>
-  <template v-else-if="selectedSample">
+  <template v-if="selectedSample">
     <nav aria-label="Sample companies" class="mb-6 flex flex-wrap gap-3">
       <button
         v-for="sample in samples"

@@ -58,6 +58,7 @@ checkpointed so a later retry can continue without starting over.
 
 If dependencies are already installed, the same command is safe to rerun:
 
+Run this command after updating .env
 ```sh
 bash start.sh
 ```
@@ -151,9 +152,12 @@ current Pydantic model.
 
 | Company | Bundle | Review |
 | --- | --- | --- |
-| HDFC Bank | [Q2 FY27 sample](backend/samples/hdfc-bank-q2-fy27/README.md) | Spot-checked figures, margin outlook, and Q&A against source text. |
-| Maruti Suzuki | [Q2 FY27 sample](backend/samples/maruti-suzuki-q2-fy27/README.md) | Figures and guidance checked; one generated Q&A item is a synthesized paraphrase, noted in bundle. |
-| Sun Pharma | [Q2 FY27 sample](backend/samples/sun-pharma-q2-fy27/README.md) | Key financial figures checked; generated Q&A/guidance attribution has a noted limitation. |
+| HDFC Bank | [Q2 FY27 sample](frontend/src/samples/hdfc-bank-q2-fy27/README.md) | Spot-checked figures, margin outlook, and Q&A against source text. |
+| Maruti Suzuki | [Q2 FY27 sample](frontend/src/samples/maruti-suzuki-q2-fy27/README.md) | Figures and guidance checked; one generated Q&A item is a synthesized paraphrase, noted in bundle. |
+| Sun Pharma | [Q2 FY27 sample](frontend/src/samples/sun-pharma-q2-fy27/README.md) | Key financial figures checked; generated Q&A/guidance attribution has a noted limitation. |
+
+The UI's **Sample summaries** navigation item loads these saved JSON files from
+the frontend bundle; browsing them does not call the backend or an LLM.
 
 ### Latest-quarter summary audit across the six configured companies
 
