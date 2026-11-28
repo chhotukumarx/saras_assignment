@@ -6,6 +6,7 @@ from fastapi import FastAPI
 
 from app.api.extract import router as extract_router
 from app.api.ingest import router as ingest_router
+from app.api.summarize import router as summarize_router
 from app.core.config import NSE_FILINGS_PAGE
 from app.core.monitor import poll_forever, state
 
@@ -42,6 +43,7 @@ app = FastAPI(
 )
 app.include_router(ingest_router)
 app.include_router(extract_router)
+app.include_router(summarize_router)
 
 
 if __name__ == "__main__":

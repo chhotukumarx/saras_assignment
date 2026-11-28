@@ -3,3 +3,4 @@ app/__pychache__
 __pycache__
 
 /data/
+.env

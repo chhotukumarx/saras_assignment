@@ -9,7 +9,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect
-from pypdf.errors import PdfReadError
+from pypdf.errors import PdfReadError # pyright: ignore[reportMissingImports]
 
 from app.core.config import (
     BSE_ANNOUNCEMENTS_URL,
