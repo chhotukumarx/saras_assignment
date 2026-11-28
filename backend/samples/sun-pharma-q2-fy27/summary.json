@@ -1,0 +1,70 @@
+{
+  "tldr": [
+    "Sales up 11.8% to INR1,61,000 million in Q2 FY27, with gross margin at 80.8%.",
+    "EBITDA INR47,439 million and net profit INR19,885 million, EPS INR8.3.",
+    "EM constant‑currency growth 7.6% and India business volume up 6–17% across therapy areas.",
+    "Five new product launches, including Ilumya, Cequa, Odomzo, Winlevi, and PCSK9 inhibitor lerodalcibep, driving specialty growth."
+  ],
+  "management_commentary": [
+    "Sales were at INR1,61,000 million, up 11.8% YoY; R&D investment INR7,784 million, 4.8% of sales.",
+    "Ilumya exclusivity remains secure; portfolio growth driven by 5 new product launches."
+  ],
+  "guidance_outlook": [
+    "FY27 guidance unchanged; R&D spend 6‑7% of sales.",
+    "Organon acquisition borrowing cost will align with current rates; PCSK9 pricing/reimbursement in Europe expected 6‑12 months."
+  ],
+  "segment_performance": [
+    "Global Innovative Medicines growth driven by US and ex‑US markets; India formulations grew 17.3%.",
+    "Specialty segment growth driven by new launches and existing products like Odomzo, Cequa, Winlevi; India business volume up 6–17% across therapy areas."
+  ],
+  "key_metrics": [
+    {
+      "name": "Sales",
+      "value": "INR1,61,000 million",
+      "period": "Q2 FY27",
+      "speaker": "CFO"
+    },
+    {
+      "name": "Gross margin",
+      "value": "80.8%",
+      "period": "Q2 FY27",
+      "speaker": "CFO"
+    },
+    {
+      "name": "EBITDA",
+      "value": "INR47,439 million",
+      "period": "Q2 FY27",
+      "speaker": "CFO"
+    },
+    {
+      "name": "Net profit after tax",
+      "value": "INR19,885 million",
+      "period": "Q2 FY27",
+      "speaker": "CFO"
+    }
+  ],
+  "analyst_qa": [
+    {
+      "analyst": "",
+      "question": "What drove the 6.9% increase in Innovative Medicines sales?",
+      "answer": "Growth across US and ex‑US markets, especially Ilumya, Cequa, and Odomzo"
+    },
+    {
+      "analyst": "",
+      "question": "How did India formulations perform in Q2 FY27?",
+      "answer": "Sales grew 17.3% to INR55,523 million, representing 34.5% of consolidated sales"
+    }
+  ],
+  "risks": [
+    "Erosion of lenalidomide sales in US market",
+    "Competitive pressure in US generics market"
+  ],
+  "metadata": {
+    "company": "Sun Pharmaceutical Industries Limited",
+    "ticker": "SUNPHARMA",
+    "scrip_code": "524715",
+    "quarter": "Q2 FY27",
+    "call_date": "2026-10-30",
+    "source_url": "https://nsearchives.nseindia.com/corporate/SUNPHARMA456_04112026191520_IntimationSE20261104EarningsCallTranscriptQ2FY27_Signed.pdf"
+  }
+}
